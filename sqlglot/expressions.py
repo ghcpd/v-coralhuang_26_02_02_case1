@@ -6498,6 +6498,14 @@ def alias_(
     exp = maybe_parse(expression, dialect=dialect, copy=copy, **opts)
     alias = to_identifier(alias, quoted=quoted)
 
+    # Empty strings are not valid aliases. If an empty alias is provided (directly or via
+    # something like expression.output_name == ""), treat it as if no alias was specified.
+    if isinstance(alias, Identifier) and not alias.name:
+        alias = None
+
+    if not alias:
+        return exp
+
     if table:
         table_alias = TableAlias(this=alias)
         exp.set("alias", table_alias)

@@ -731,6 +731,17 @@ class Generator(metaclass=_Generator):
 
         return self.maybe_comment(sql, expression) if self.comments and comment else sql
 
+    @staticmethod
+    def _safe_alias_sql(alias_sql: str) -> str:
+        """Normalize alias SQL so empty aliases are treated as absent.
+
+        This prevents invalid SQL like: SELECT MAX(x) AS "" FROM t
+        """
+        alias_sql = (alias_sql or "").strip()
+        if not alias_sql or alias_sql in ("\"\"", "''"):
+            return ""
+        return alias_sql
+
     def uncache_sql(self, expression: exp.Uncache) -> str:
         table = self.sql(expression, "this")
         exists_sql = " IF EXISTS" if expression.args.get("exists") else ""
@@ -1206,6 +1217,10 @@ class Generator(metaclass=_Generator):
 
     def identifier_sql(self, expression: exp.Identifier) -> str:
         text = expression.name
+        # An empty identifier is never a valid alias/name in generated SQL.
+        # Returning "" ensures callers won't emit constructs like AS "".
+        if not text:
+            return ""
         lower = text.lower()
         text = lower if self.normalize and not expression.quoted else text
         text = text.replace(self.dialect.IDENTIFIER_END, self._escaped_identifier_end)
@@ -1590,7 +1605,7 @@ class Generator(metaclass=_Generator):
         only = "ONLY " if expression.args.get("only") else ""
         version = self.sql(expression, "version")
         version = f" {version}" if version else ""
-        alias = self.sql(expression, "alias")
+        alias = self._safe_alias_sql(self.sql(expression, "alias"))
         alias = f"{sep}{alias}" if alias else ""
         hints = self.expressions(expression, key="hints", sep=" ")
         hints = f" {hints}" if hints and self.TABLE_HINTS else ""
@@ -1671,7 +1686,7 @@ class Generator(metaclass=_Generator):
             group = self.sql(expression, "group")
             return f"PIVOT {this}{on}{using}{group}"
 
-        alias = self.sql(expression, "alias")
+        alias = self._safe_alias_sql(self.sql(expression, "alias"))
         alias = f" AS {alias}" if alias else ""
         direction = "UNPIVOT" if expression.unpivot else "PIVOT"
         field = self.sql(expression, "field")
@@ -1710,7 +1725,7 @@ class Generator(metaclass=_Generator):
         # The VALUES clause is still valid in an `INSERT INTO ..` statement, for example
         if self.VALUES_AS_TABLE or not expression.find_ancestor(exp.From, exp.Join):
             args = self.expressions(expression)
-            alias = self.sql(expression, "alias")
+            alias = self._safe_alias_sql(self.sql(expression, "alias"))
             values = f"VALUES{self.seg('')}{args}"
             values = (
                 f"({values})"
@@ -1742,7 +1757,8 @@ class Generator(metaclass=_Generator):
             query = reduce(lambda x, y: exp.union(x, y, distinct=False, copy=False), selects)
             return self.subquery_sql(query.subquery(alias_node and alias_node.this, copy=False))
 
-        alias = f" AS {self.sql(alias_node, 'this')}" if alias_node else ""
+        alias = self._safe_alias_sql(self.sql(alias_node, "this")) if alias_node else ""
+        alias = f" AS {alias}" if alias else ""
         unions = " UNION ALL ".join(self.sql(select) for select in selects)
         return f"({unions}){alias}"
 
@@ -1880,7 +1896,7 @@ class Generator(metaclass=_Generator):
             op_sql = self.seg(f"LATERAL VIEW{' OUTER' if expression.args.get('outer') else ''}")
             return f"{op_sql}{self.sep()}{this}{table}{columns}"
 
-        alias = self.sql(expression, "alias")
+        alias = self._safe_alias_sql(self.sql(expression, "alias"))
         alias = f" AS {alias}" if alias else ""
         return f"{self.lateral_op(expression)} {this}{alias}"
 
@@ -2243,7 +2259,7 @@ class Generator(metaclass=_Generator):
         return f"{self.NAMED_PLACEHOLDER_TOKEN}{expression.name}" if expression.name else "?"
 
     def subquery_sql(self, expression: exp.Subquery, sep: str = " AS ") -> str:
-        alias = self.sql(expression, "alias")
+        alias = self._safe_alias_sql(self.sql(expression, "alias"))
         alias = f"{sep}{alias}" if alias else ""
 
         pivots = self.expressions(expression, key="pivots", sep=" ", flat=True)
@@ -2284,6 +2300,7 @@ class Generator(metaclass=_Generator):
         else:
             alias = self.sql(alias)
 
+        alias = self._safe_alias_sql(alias)
         alias = f" AS {alias}" if alias else alias
         if self.UNNEST_WITH_ORDINALITY:
             suffix = f" WITH ORDINALITY{alias}" if offset else alias
@@ -2670,13 +2687,17 @@ class Generator(metaclass=_Generator):
         return f"NOT {self.sql(expression, 'this')}"
 
     def alias_sql(self, expression: exp.Alias) -> str:
-        alias = self.sql(expression, "alias")
+        alias = self._safe_alias_sql(self.sql(expression, "alias"))
         alias = f" AS {alias}" if alias else ""
         return f"{self.sql(expression, 'this')}{alias}"
 
     def pivotalias_sql(self, expression: exp.PivotAlias) -> str:
         alias = expression.args["alias"]
         identifier_alias = isinstance(alias, exp.Identifier)
+
+        # Do not convert an empty alias into a quoted empty literal/identifier.
+        if not alias.output_name:
+            return self.alias_sql(expression)
 
         if identifier_alias and not self.UNPIVOT_ALIASES_ARE_IDENTIFIERS:
             alias.replace(exp.Literal.string(alias.output_name))
@@ -3230,7 +3251,8 @@ class Generator(metaclass=_Generator):
         hints = table.args.get("hints")
         if hints and table.alias and isinstance(hints[0], exp.WithTableHint):
             # T-SQL syntax is MERGE ... <target_table> [WITH (<merge_hint>)] [[AS] table_alias]
-            table_alias = f" AS {self.sql(table.args['alias'].pop())}"
+            table_alias = self._safe_alias_sql(self.sql(table.args["alias"].pop()))
+            table_alias = f" AS {table_alias}" if table_alias else ""
 
         this = self.sql(table)
         using = f"USING {self.sql(expression, 'using')}"
