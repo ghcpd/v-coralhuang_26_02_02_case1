@@ -1,0 +1,113 @@
+diff --git a/sqlglot/generator.py b/sqlglot/generator.py
+--- a/sqlglot/generator.py
++++ b/sqlglot/generator.py
+@@
+-    def alias_sql(self, expression: exp.Alias) -> str:
+-        alias = self.sql(expression, "alias")
+-        alias = f" AS {alias}" if alias else ""
+-        return f"{self.sql(expression, 'this')}{alias}"
++    def alias_sql(self, expression: exp.Alias) -> str:
++        alias_expr = expression.args.get("alias")
++        alias = self.sql(expression, "alias") if alias_expr is not None else ""
++
++        if isinstance(alias_expr, exp.Identifier) and not alias_expr.name:
++            alias = ""
++        elif isinstance(alias_expr, exp.Literal) and alias_expr.is_string and not alias_expr.name:
++            alias = ""
++
++        alias = f" AS {alias}" if alias else ""
++        return f"{self.sql(expression, 'this')}{alias}"
+
+diff --git a/tests/test_empty_alias.py b/tests/test_empty_alias.py
+new file mode 100644
+--- /dev/null
++++ b/tests/test_empty_alias.py
+@@
++import unittest
++
++from sqlglot import expressions as exp, parse_one
++
++
++class EmptyAliasTests(unittest.TestCase):
++    def test_func_without_alias_does_not_emit_empty_alias(self):
++        sql = exp.alias_(exp.func("MAX", exp.column("col")), "").sql(dialect="spark")
++        self.assertEqual(sql, "MAX(col)")
++        self.assertNotIn("AS ``", sql)
++        self.assertNotIn("AS ''", sql)
++        self.assertNotIn("AS \"\"", sql)
++
++    def test_func_with_explicit_alias(self):
++        sql = exp.alias_(exp.func("MAX", exp.column("col")), "max_col").sql(dialect="spark")
++        self.assertIn("AS max_col", sql)
++
++    def test_mixed_select_list(self):
++        sql = (
++            exp.select(exp.func("MAX", exp.column("col")), exp.column("col"))
++            .from_("t")
++            .sql(dialect="spark")
++        )
++        self.assertIn("MAX(col)", sql)
++        self.assertIn(", col", sql)
++        self.assertNotIn("AS ``", sql)
++        self.assertNotIn("AS ''", sql)
++        self.assertNotIn("AS \"\"", sql)
++
++    def test_parse_one_aggregate_without_alias(self):
++        sql = parse_one("SELECT MAX(col) FROM (SELECT 1 AS col) t").sql(dialect="spark")
++        self.assertNotIn("AS ``", sql)
++        self.assertNotIn("AS ''", sql)
++        self.assertNotIn("AS \"\"", sql)
++
++
++if __name__ == "__main__":
++    unittest.main()
++
+
+diff --git a/run_tests.bat b/run_tests.bat
+new file mode 100644
+--- /dev/null
++++ b/run_tests.bat
+@@
++@echo off
++setlocal
++set ROOT=%~dp0
++set VENV_PY=%ROOT%\.venv\Scripts\python.exe
++if exist "%VENV_PY%" (
++  "%VENV_PY%" -m unittest discover -s tests -v
++) else (
++  python -m unittest discover -s tests -v
++)
++endlocal
+
+diff --git a/README.md b/README.md
+new file mode 100644
+--- /dev/null
++++ b/README.md
+@@
++# sqlglot: Fix empty aliases
++
++## Issue
++Function and aggregate expressions without explicit aliases were producing empty `output_name` strings. When converted to SQL, empty aliases were emitted as `AS ""` / `AS ```, yielding invalid SQL like `SELECT MAX(col) AS ""`.
++
++## Root cause
++`alias_` created an `Identifier` even for empty alias strings. `generator.alias_sql` treated any alias node as valid and always rendered `AS <alias>`, so empty identifiers became quoted empty aliases.
++
++## Fix
++`generator.alias_sql` now detects empty identifier/string aliases and suppresses alias emission. Empty strings are never treated as valid aliases; SQL generation only emits `AS <alias>` when the alias is non-empty.
++
++## Tests
++- Added `tests/test_empty_alias.py` covering:
++  - aggregate/function without alias does **not** emit `AS ""`/`AS ```
++  - aggregate/function with explicit alias works
++  - mixed select list works
++- Windows one-click runner: `run_tests.bat`
++
++```
++run_tests.bat
++```
++
++or
++
++```ps1
++python -m unittest discover -s tests -v
++```
