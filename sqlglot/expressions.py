@@ -6357,7 +6357,12 @@ def to_identifier(name, quoted=None, copy=True):
 
     if isinstance(name, Identifier):
         identifier = maybe_copy(name, copy)
+        # Treat empty identifiers as absent aliases/names
+        if identifier.this == "":
+            return None
     elif isinstance(name, str):
+        if name == "":
+            return None
         identifier = Identifier(
             this=name,
             quoted=not SAFE_IDENTIFIER_RE.match(name) if quoted is None else quoted,
@@ -6496,9 +6501,14 @@ def alias_(
         Alias: the aliased expression
     """
     exp = maybe_parse(expression, dialect=dialect, copy=copy, **opts)
+    alias_arg = alias
     alias = to_identifier(alias, quoted=quoted)
+    explicit_alias_provided = alias_arg is not None
 
     if table:
+        if alias is None:
+            return exp
+
         table_alias = TableAlias(this=alias)
         exp.set("alias", table_alias)
 
@@ -6513,6 +6523,13 @@ def alias_(
     # for the complete Window expression.
     #
     # [1]: https://cloud.google.com/bigquery/docs/reference/standard-sql/window-function-calls
+
+    if alias is None:
+        # If the caller explicitly provided an alias (even empty), and the expression cannot accept an alias
+        # arg directly, wrap it so the alias can be set later without rendering AS "".
+        if explicit_alias_provided and ("alias" not in exp.arg_types or isinstance(exp, Window)):
+            return Alias(this=exp, alias=None)
+        return exp
 
     if "alias" in exp.arg_types and not isinstance(exp, Window):
         exp.set("alias", alias)
