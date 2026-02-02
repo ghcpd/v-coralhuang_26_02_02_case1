@@ -1,0 +1,41 @@
+You are acting as a **senior backend engineer** working on a SQL / expression engine.
+
+Please fix a bug in the local codebase  related to expression output names and SQL generation.
+
+In the current implementation, function and aggregate expressions (such as `MAX`, `MIN`, `SUM`, `COUNT`, `ABS`) produce an empty string (`""`) as `output_name` when no explicit alias is provided. During SQL generation, this empty string is incorrectly treated as a real alias, which leads to invalid SQL like:
+
+```
+SELECT MAX(col) AS "" FROM t
+```
+
+This is wrong. Spark SQL allows aggregate functions without aliases, for example:
+
+```
+SELECT MAX(col) FROM (SELECT 1 AS col) t
+```
+
+The fix must be implemented using **only local project files**. Do not depend on or import the external `sqlglot` package.
+
+The environment is **Windows**.
+
+Your solution must guarantee the following:
+
+* An empty string (`""`) is never treated as a valid alias or output name
+* SQL generation only emits `AS <alias>` when the alias is non-empty
+* SQL must never contain `AS ""` or `AS ''`
+* Existing correct behavior (columns, qualified names like `table.col`, explicit aliases) must not break
+* Keep the change as small and safe as possible
+
+You do not need to rely on existing tests. If necessary, add minimal regression tests that cover:
+
+* Aggregate/function without alias does not generate `AS ""`
+* Aggregate/function with explicit alias still works correctly
+* Mixed select list such as `SELECT MAX(col), col FROM t`
+
+You must also:
+
+* Add a one-click test runner for Windows named `run_tests.bat` (or `run_tests.ps1`, but `.bat` is preferred)
+* Update or create `README.md` explaining the issue, the root cause, the fix, and how to run tests on Windows
+* Produce a patch file named `fix_empty_alias.diff` containing all code changes
+
+The core requirement is simple: **functions and aggregates without aliases must never produce empty output names, and SQL generation must never emit `AS ""`.**
