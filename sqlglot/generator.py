@@ -2670,6 +2670,21 @@ class Generator(metaclass=_Generator):
         return f"NOT {self.sql(expression, 'this')}"
 
     def alias_sql(self, expression: exp.Alias) -> str:
+        alias_expression = expression.args.get("alias")
+        if isinstance(alias_expression, exp.Identifier) and alias_expression.name == "":
+            alias_expression = None
+        elif (
+            isinstance(alias_expression, exp.Literal)
+            and alias_expression.is_string
+            and alias_expression.this == ""
+        ):
+            alias_expression = None
+        elif isinstance(alias_expression, exp.Var) and alias_expression.name == "":
+            alias_expression = None
+
+        if alias_expression is None:
+            return self.sql(expression, "this")
+
         alias = self.sql(expression, "alias")
         alias = f" AS {alias}" if alias else ""
         return f"{self.sql(expression, 'this')}{alias}"
