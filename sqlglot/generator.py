@@ -2671,6 +2671,11 @@ class Generator(metaclass=_Generator):
 
     def alias_sql(self, expression: exp.Alias) -> str:
         alias = self.sql(expression, "alias")
+        # Check if the alias identifier itself is empty (not just the generated SQL)
+        # This prevents generating "AS ''" or 'AS ""' for empty aliases
+        alias_node = expression.args.get("alias")
+        if alias_node and isinstance(alias_node, exp.Identifier) and not alias_node.name:
+            alias = ""
         alias = f" AS {alias}" if alias else ""
         return f"{self.sql(expression, 'this')}{alias}"
 
