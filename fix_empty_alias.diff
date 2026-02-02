@@ -1,0 +1,158 @@
+diff --git a/sqlglot/expressions.py b/sqlglot/expressions.py
+--- a/sqlglot/expressions.py
++++ b/sqlglot/expressions.py
+@@
+-    if name is None:
+-        return None
+-
+-    if isinstance(name, Identifier):
+-        identifier = maybe_copy(name, copy)
+-    elif isinstance(name, str):
+-        identifier = Identifier(
+-            this=name,
+-            quoted=not SAFE_IDENTIFIER_RE.match(name) if quoted is None else quoted,
+-        )
+-    else:
+-        raise ValueError(f"Name needs to be a string or an Identifier, got: {name.__class__}")
+-    return identifier
++    if name is None:
++        return None
++
++    if isinstance(name, Identifier):
++        if name.name == "":
++            return None
++        identifier = maybe_copy(name, copy)
++    elif isinstance(name, str):
++        if name == "":
++            return None
++        identifier = Identifier(
++            this=name,
++            quoted=not SAFE_IDENTIFIER_RE.match(name) if quoted is None else quoted,
++        )
++    else:
++        raise ValueError(f"Name needs to be a string or an Identifier, got: {name.__class__}")
++    return identifier
+@@
+-    exp = maybe_parse(expression, dialect=dialect, copy=copy, **opts)
+-    alias = to_identifier(alias, quoted=quoted)
++    exp = maybe_parse(expression, dialect=dialect, copy=copy, **opts)
++    alias = to_identifier(alias, quoted=quoted)
++
++    if alias is None:
++        return exp
+
+diff --git a/sqlglot/generator.py b/sqlglot/generator.py
+--- a/sqlglot/generator.py
++++ b/sqlglot/generator.py
+@@
+-    def alias_sql(self, expression: exp.Alias) -> str:
+-        alias = self.sql(expression, "alias")
+-        alias = f" AS {alias}" if alias else ""
+-        return f"{self.sql(expression, 'this')}{alias}"
++    def alias_sql(self, expression: exp.Alias) -> str:
++        alias_expression = expression.args.get("alias")
++        if isinstance(alias_expression, exp.Identifier) and alias_expression.name == "":
++            alias_expression = None
++        elif (
++            isinstance(alias_expression, exp.Literal)
++            and alias_expression.is_string
++            and alias_expression.this == ""
++        ):
++            alias_expression = None
++        elif isinstance(alias_expression, exp.Var) and alias_expression.name == "":
++            alias_expression = None
++
++        if alias_expression is None:
++            return self.sql(expression, "this")
++
++        alias = self.sql(expression, "alias")
++        alias = f" AS {alias}" if alias else ""
++        return f"{self.sql(expression, 'this')}{alias}"
+
+diff --git a/tests/test_empty_alias.py b/tests/test_empty_alias.py
+new file mode 100644
+--- /dev/null
++++ b/tests/test_empty_alias.py
+@@
++import unittest
++
++from sqlglot import parse_one
++
++
++class TestEmptyAlias(unittest.TestCase):
++    def assert_no_empty_alias(self, sql: str) -> None:
++        self.assertNotIn('AS ""', sql)
++        self.assertNotIn("AS ''", sql)
++
++    def test_aggregate_without_alias(self) -> None:
++        expression = parse_one("SELECT MAX(col) FROM t", read="spark")
++        sql = expression.sql(dialect="spark")
++        self.assert_no_empty_alias(sql)
++        self.assertIn("SELECT MAX(col)", sql)
++
++    def test_aggregate_with_alias(self) -> None:
++        expression = parse_one("SELECT MAX(col) AS m FROM t", read="spark")
++        sql = expression.sql(dialect="spark")
++        self.assertIn("AS m", sql)
++        self.assert_no_empty_alias(sql)
++
++    def test_mixed_select_list(self) -> None:
++        expression = parse_one("SELECT MAX(col), col FROM t", read="spark")
++        sql = expression.sql(dialect="spark")
++        self.assert_no_empty_alias(sql)
++        self.assertIn("MAX(col)", sql)
++        self.assertIn(" col", sql)
++
++
++if __name__ == "__main__":
++    unittest.main()
+
+diff --git a/run_tests.bat b/run_tests.bat
+new file mode 100644
+--- /dev/null
++++ b/run_tests.bat
+@@
++@echo off
++setlocal
++
++python -m unittest discover -s tests -p "test_*.py"
++
++endlocal
+
+diff --git a/README.md b/README.md
+new file mode 100644
+--- /dev/null
++++ b/README.md
+@@
++# Empty Alias Fix
++
++## Issue
++Function and aggregate expressions (e.g. `MAX`, `MIN`, `SUM`, `COUNT`, `ABS`) could end up with an empty string output name when no explicit alias was provided. During SQL generation, that empty string was treated as a real alias, producing invalid SQL such as:
++
++```
++SELECT MAX(col) AS "" FROM t
++```
++
++Spark SQL (and most dialects) allows aggregates without aliases, so this output is incorrect.
++
++## Root Cause
++`exp.to_identifier("")` produced an `Identifier` node with an empty name. When this empty identifier was used as an alias, the SQL generator emitted `AS ""` because the alias was considered present (it was a quoted, empty identifier).
++
++## Fix
++- `exp.to_identifier` now returns `None` for empty strings, preventing empty identifiers from being created.
++- `exp.alias_` skips aliasing when the alias resolves to `None`.
++- The SQL generator ignores empty aliases defensively, ensuring `AS ""` and `AS ''` are never emitted.
++
++These changes keep existing correct behavior intact for real aliases, columns, and qualified names.
++
++## Tests (Windows)
++Run the tests with:
++
++```
++run_tests.bat
++```
++
++This runs the minimal regression tests covering:
++- Aggregate/function without alias does not generate `AS ""`
++- Aggregate/function with explicit alias still works
++- Mixed select list like `SELECT MAX(col), col FROM t`

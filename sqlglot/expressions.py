@@ -6356,8 +6356,12 @@ def to_identifier(name, quoted=None, copy=True):
         return None
 
     if isinstance(name, Identifier):
+        if name.name == "":
+            return None
         identifier = maybe_copy(name, copy)
     elif isinstance(name, str):
+        if name == "":
+            return None
         identifier = Identifier(
             this=name,
             quoted=not SAFE_IDENTIFIER_RE.match(name) if quoted is None else quoted,
@@ -6497,6 +6501,9 @@ def alias_(
     """
     exp = maybe_parse(expression, dialect=dialect, copy=copy, **opts)
     alias = to_identifier(alias, quoted=quoted)
+
+    if alias is None:
+        return exp
 
     if table:
         table_alias = TableAlias(this=alias)
