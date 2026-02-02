@@ -6496,6 +6496,14 @@ def alias_(
         Alias: the aliased expression
     """
     exp = maybe_parse(expression, dialect=dialect, copy=copy, **opts)
+
+    # Treat empty strings as no alias. Empty identifiers are invalid in SQL and
+    # later SQL generation should not emit AS "" or AS ''.
+    if isinstance(alias, Identifier) and not alias.name:
+        alias = None
+    elif isinstance(alias, str) and alias == "":
+        alias = None
+
     alias = to_identifier(alias, quoted=quoted)
 
     if table:

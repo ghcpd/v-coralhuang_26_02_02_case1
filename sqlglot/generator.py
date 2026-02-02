@@ -2670,9 +2670,18 @@ class Generator(metaclass=_Generator):
         return f"NOT {self.sql(expression, 'this')}"
 
     def alias_sql(self, expression: exp.Alias) -> str:
-        alias = self.sql(expression, "alias")
-        alias = f" AS {alias}" if alias else ""
-        return f"{self.sql(expression, 'this')}{alias}"
+        alias_expr = expression.args.get("alias")
+        # Skip emitting aliases that are effectively empty (Identifier/Literal with empty name/value)
+        alias_name = alias_expr.output_name if isinstance(alias_expr, exp.Expression) else None
+
+        alias_sql = ""
+        if alias_name != "":
+            rendered_alias = self.sql(expression, "alias")
+            # rendered_alias can be '""' if alias_expr wasn't an Expression; guard anyway
+            if rendered_alias and rendered_alias.strip("\"'") != "":
+                alias_sql = f" AS {rendered_alias}"
+
+        return f"{self.sql(expression, 'this')}{alias_sql}"
 
     def pivotalias_sql(self, expression: exp.PivotAlias) -> str:
         alias = expression.args["alias"]
